@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Gerak Tangan — Hand Tracking Filter (Web)</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#07070d;color:#eef2ff}
+header{padding:20px 16px 8px;text-align:center}
+h1{margin:0;font-size:26px}
+p.sub{margin:6px 0 0;color:#9aa3c7}
+main{max-width:1280px;margin:0 auto;padding:12px 16px 40px}
+#stage{position:relative;border-radius:16px;overflow:hidden;background:#000;box-shadow:0 10px 40px rgba(0,0,0,.6)}
+canvas{display:block;width:100%;height:auto}
+#overlay{position:absolute;inset:0;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;background:rgba(3,3,10,.72);text-align:center;padding:20px}
+#overlay.hidden{display:none}
+#overlay h2{margin:0;font-size:22px}
+#overlay p{margin:0;color:#c4cbec;max-width:560px;line-height:1.5}
+button{cursor:pointer}
+#startBtn{font-size:18px;font-weight:700;padding:14px 28px;border:0;border-radius:999px;background:#39ff6a;color:#04220f}
+#startBtn:disabled{opacity:.6;cursor:wait}
+#hud{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}
+.badge{padding:8px 14px;border-radius:999px;background:#171a2e;border:1px solid #2a2f52;font-size:14px}
+.badge b{color:#39ff6a}
+#controls{display:flex;flex-wrap:wrap;gap:8px}
+#controls button{padding:10px 16px;border-radius:999px;border:1px solid #2a2f52;background:#171a2e;color:#eef2ff;font-size:14px}
+#controls button.active{background:#39ff6a;color:#04220f;border-color:#39ff6a;font-weight:700}
+#help{margin-top:18px;color:#9aa3c7;line-height:1.7;font-size:14px}
+#help h2{color:#eef2ff;font-size:16px;margin:0 0 6px}
+kbd{background:#171a2e;border:1px solid #2a2f52;border-radius:6px;padding:1px 7px;font-family:inherit}
+#err{color:#ff7b7b}
+</style>
+</head>
+<body>
+<header>
+<h1>Gerak Tangan — Hand Tracking Filter</h1>
+<p class="sub">Versi web dari aplikasi desktop Python (hand_filter.py). Gunakan webcam dan gestur dua tangan untuk menyalakan filter.</p>
+</header>
+<main>
+<div id="stage">
+<video id="video" playsinline muted hidden></video>
+<canvas id="canvas" width="1280" height="720"></canvas>
+<div id="overlay">
+<h2>Izinkan kamera untuk memulai</h2>
+<p>Video diproses langsung di browser Anda (MediaPipe Hand Landmarker). Tidak ada video yang dikirim ke server.</p>
+<button id="startBtn" type="button">Mulai Kamera</button>
+<p id="status">Model: models/hand_landmarker.task</p>
+<p id="err"></p>
+</div>
+</div>
+<div id="hud">
+<span class="badge">Gestur: <b id="gestureLabel">—</b></span>
+<span class="badge">Filter: <b id="filterLabel">—</b></span>
+<span class="badge">FPS: <b id="fpsLabel">—</b></span>
+<span class="badge">Tangan terdeteksi: <b id="handsLabel">0</b></span>
+</div>
+<div id="controls">
+<button type="button" data-filter="rain">1 Hujan Badai</button>
+<button type="button" data-filter="love">2 Love Terbang</button>
+<button type="button" data-filter="disco">3 Disco Laser</button>
+<button type="button" data-filter="gesture" class="active">0 Mode Gestur</button>
+<button type="button" id="mirrorBtn">Mirror: ON</button>
+<button type="button" id="shotBtn">Foto (S)</button>
+<button type="button" id="fsBtn">Layar Penuh (F)</button>
+</div>
+<section id="help">
+<h2>Cara memakai gestur (dua tangan)</h2>
+Hujan Badai — angkat kedua tangan tinggi di atas kepala, jari ditekuk seperti cakar, jempol terentang.<br>
+Love Terbang — tempelkan kedua tangan membentuk hati (ujung telunjuk dan jempol saling dekat).<br>
+Disco Laser — kedua tangan cubit (jempol dan telunjuk menempel) dan angkat di atas dada.<br>
+Jempol ke atas (dua tangan) — tanpa filter, hanya skeleton hijau neon.<br>
+Tombol <kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd> memaksa filter menyala, <kbd>0</kbd> kembali ke mode gestur, <kbd>M</kbd> mirror, <kbd>S</kbd> simpan foto, <kbd>F</kbd> layar penuh.
+</section>
+</main>
+<script type="module">
+import { FilesetResolver, HandLandmarker } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
+
+const W = 1280, H = 720;
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const overlay = document.getElementById('overlay');
+const startBtn = document.getElementById('startBtn');
+const statusEl = document.getElementById('status');
+const errEl = document.getElementById('err');
+const gestureLabel = document.getElementById('gestureLabel');
+const filterLabel = document.getElementById('filterLabel');
+const fpsLabel = document.getElementById('fpsLabel');
+const handsLabel = document.getElementById('handsLabel');
+const mirrorBtn = document.getElementById('mirrorBtn');
+const shotBtn = document.getElementById('shotBtn');
+const fsBtn = document.getElementById('fsBtn');
+
+const HAND_CONNECTIONS = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+const FILTER_NAMES = {none:'Tanpa Filter', rain:'Extreme Thunderstorm', love:'Flying Love Stream', disco:'Cyberpunk Laser Club'};
+// Ambang gestur dipindahkan dari hand_filter.py (koordinat ternormalisasi, y ke bawah)
+const RAIN_WRIST_Y_MAX = 0.58, RAIN_MCP_Y_MAX = 0.50;
+const LOVE_INDEX_DIST_MAX = 0.14, LOVE_THUMB_DIST_MAX = 0.16;
+const DISCO_PINCH_DIST_MAX = 0.085, DISCO_WRIST_Y_MAX = 0.88;
+
+let landmarker = null, cameraOn = false, mirror = true;
+let mode = 'gesture';
+let gesture = 'none', gestureInfo = {};
+let lastRaw = 'none', stableCount = 0, noHandFrames = 0;
+let lastVideoTime = -1, results = null;
+let fpsEMA = 0, lastFrameT = performance.now();
+let discoTips = [];
+
+const drops = Array.from({length: 130}, () => ({x: Math.random()*W, y: Math.random()*H, l: 14+Math.random()*16, s: 13+Math.random()*11}));
+let splashes = [];
+let nextFlash = performance.now()+4000, flashUntil = 0, bolt = null;
+let hearts = [], sparkles = [];
+let orbAngle = 0;
+
+function dist(a, b){ return Math.hypot(a.x-b.x, a.y-b.y); }
+function handSize(lm){ return dist(lm[0], lm[9]) || 0.1; }
+function bentCount(lm){
+  let c = 0;
+  const pairs = [[8,6],[12,10],[16,14],[20,18]];
+  for (const pair of pairs){ if (lm[pair[0]].y > lm[pair[1]].y) c++; }
+  return c;
+}
+function thumbExtended(lm){ return dist(lm[4], lm[9]) > dist(lm[3], lm[9]); }
+function isThumbsUp(lm){ return lm[4].y < lm[3].y && bentCount(lm) >= 3; }
+function isRainHand(lm){
+  return lm[0].y < RAIN_WRIST_Y_MAX && [5,9,13,17].every(i => lm[i].y < RAIN_MCP_Y_MAX) && bentCount(lm) >= 3 && thumbExtended(lm);
+}
+function isDiscoHand(lm){
+  const hs = handSize(lm);
+  return dist(lm[4], lm[8]) < Math.min(DISCO_PINCH_DIST_MAX, 0.45*hs) && lm[0].y < DISCO_WRIST_Y_MAX;
+}
+function classifyHands(hands){
+  const a = hands[0], b = hands[1];
+  if (isRainHand(a) && isRainHand(b)) return {g:'rain'};
+  if (dist(a[8], b[8]) < LOVE_INDEX_DIST_MAX && dist(a[4], b[4]) < LOVE_THUMB_DIST_MAX){
+    return {g:'love', center:{x:(a[8].x+b[8].x)/2, y:(a[8].y+b[8].y)/2}};
+  }
+  if (isDiscoHand(a) && isDiscoHand(b)) return {g:'disco', tips:[a[8], b[8]]};
+  if (isThumbsUp(a) && isThumbsUp(b)) return {g:'thumbsup'};
+  return {g:'none'};
+}
+function activeFilter(){
+  if (mode !== 'gesture') return mode;
+  if (gesture === 'rain') return 'rain';
+  if (gesture === 'love') return 'love';
+  if (gesture === 'disco') return 'disco';
+  return 'none';
+}
+function updateGesture(res){
+  const hands = (res && res.landmarks) || [];
+  if (hands.length < 2){
+    noHandFrames++;
+    if (noHandFrames > 6){ gesture = 'none'; gestureInfo = {}; lastRaw = 'none'; stableCount = 0; }
+    return;
+  }
+  noHandFrames = 0;
+  const c = classifyHands(hands);
+  if (c.g === lastRaw){ stableCount++; } else { lastRaw = c.g; stableCount = 1; }
+  if (stableCount >= 2){
+    gesture = c.g; gestureInfo = c;
+    if (c.g === 'disco' && c.tips) discoTips = c.tips;
+  }
+}
+
+async function loadModel(){
+  statusEl.textContent = 'Memuat model hand_landmarker...';
+  const vision = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  const urls = ['models/hand_landmarker.task', 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'];
+  let lastErr = null;
+  for (const u of urls){
+    try {
+      landmarker = await HandLandmarker.createFromOptions(vision, {baseOptions:{modelAssetPath:u, delegate:'GPU'}, runningMode:'VIDEO', numHands:2, minHandDetectionConfidence:0.5, minHandPresenceConfidence:0.5, minTrackingConfidence:0.5});
+      statusEl.textContent = 'Model siap (' + u + ')';
+      return;
+    } catch (e){ lastErr = e; }
+  }
+  throw lastErr || new Error('Model gagal dimuat');
+}
+
+async function start(){
+  startBtn.disabled = true; errEl.textContent = '';
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280}, height:{ideal:720}, facingMode:'user'}, audio:false});
+    video.srcObject = stream;
+    await video.play();
+    cameraOn = true;
+    await loadModel();
+    overlay.classList.add('hidden');
+    requestAnimationFrame(loop);
+  } catch (e){
+    errEl.textContent = 'Tidak bisa mengakses kamera/model: ' + (e && e.message ? e.message : e);
+    startBtn.disabled = false;
+  }
+}
+startBtn.addEventListener('click', start);
+
+function setMode(m){
+  mode = m;
+  document.querySelectorAll('#controls [data-filter]').forEach(b => b.classList.toggle('active', b.dataset.filter === m));
+}
+document.querySelectorAll('#controls [data-filter]').forEach(b => b.addEventListener('click', () => setMode(b.dataset.filter)));
+function toggleMirror(){ mirror = !mirror; mirrorBtn.textContent = 'Mirror: ' + (mirror ? 'ON' : 'OFF'); }
+function shoot(){
+  canvas.toBlob(b => {
+    if (!b) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b);
+    a.download = 'gerak-tangan-' + Date.now() + '.png';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
+}
+function toggleFs(){
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen().catch(() => {});
+}
+mirrorBtn.addEventListener('click', toggleMirror);
+shotBtn.addEventListener('click', shoot);
+fsBtn.addEventListener('click', toggleFs);
+window.addEventListener('keydown', e => {
+  if (e.key === '1') setMode('rain');
+  else if (e.key === '2') setMode('love');
+  else if (e.key === '3') setMode('disco');
+  else if (e.key === '0') setMode('gesture');
+  else if (e.key === 'm' || e.key === 'M') toggleMirror();
+  else if (e.key === 's' || e.key === 'S') shoot();
+  else if (e.key === 'f' || e.key === 'F') toggleFs();
+});
+function X(nx){ return (mirror ? 1-nx : nx) * W; }
+function Y(ny){ return ny * H; }
+
+function drawHands(){
+  if (!results || !results.landmarks) return;
+  const colors = {none:'#39ff6a', rain:'#7fd4ff', love:'#ff7ad9', disco:'#ffe14d'};
+  const col = colors[activeFilter()] || '#39ff6a';
+  ctx.lineWidth = 3; ctx.strokeStyle = col; ctx.fillStyle = col;
+  for (const lm of results.landmarks){
+    ctx.beginPath();
+    for (const pair of HAND_CONNECTIONS){ ctx.moveTo(X(lm[pair[0]].x), Y(lm[pair[0]].y)); ctx.lineTo(X(lm[pair[1]].x), Y(lm[pair[1]].y)); }
+    ctx.stroke();
+    for (const p of lm){ ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), 4, 0, Math.PI*2); ctx.fill(); }
+  }
+}
+
+function updateRain(){
+  for (const dpt of drops){
+    dpt.y += dpt.s; dpt.x += dpt.s*0.28;
+    if (dpt.y > H){ dpt.y = -20; dpt.x = Math.random()*W; if (Math.random() < 0.4) splashes.push({x:dpt.x, y:H-6-Math.random()*8, r:3, alpha:1}); }
+  }
+  for (let i = splashes.length-1; i >= 0; i--){
+    const s = splashes[i]; s.r += 1.2; s.alpha -= 0.06;
+    if (s.alpha <= 0) splashes.splice(i, 1);
+  }
+  if (splashes.length > 60) splashes.splice(0, splashes.length-60);
+}
+function makeBolt(){
+  let x = W*0.2 + Math.random()*W*0.6;
+  const pts = [{x:x, y:0}];
+  let y = 0;
+  while (y < H*0.75){ y += 40+Math.random()*70; x += (Math.random()-0.5)*90; pts.push({x:x, y:y}); }
+  return pts;
+}
+function drawRain(now){
+  ctx.fillStyle = 'rgba(30,80,180,0.16)'; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = 'rgba(174,194,255,0.55)'; ctx.lineWidth = 1.5; ctx.beginPath();
+  for (const dpt of drops){ ctx.moveTo(dpt.x, dpt.y); ctx.lineTo(dpt.x-dpt.l*0.28, dpt.y+dpt.l); }
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(174,194,255,0.5)';
+  for (const s of splashes){ ctx.beginPath(); ctx.ellipse(s.x, s.y, s.r, s.r*0.35, 0, 0, Math.PI*2); ctx.stroke(); }
+  if (now >= nextFlash){ flashUntil = now+140; nextFlash = now+3500+Math.random()*5500; bolt = makeBolt(); }
+  if (now < flashUntil && bolt){
+    ctx.fillStyle = 'rgba(255,255,255,0.20)'; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(255,255,220,0.95)'; ctx.lineWidth = 3; ctx.beginPath();
+    ctx.moveTo(bolt[0].x, bolt[0].y);
+    for (const p of bolt) ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+  }
+}
+function drawLove(now){
+  ctx.fillStyle = 'rgba(255,80,160,0.10)'; ctx.fillRect(0, 0, W, H);
+  const g = ctx.createRadialGradient(W/2, H/2, H*0.3, W/2, H/2, H*0.75);
+  g.addColorStop(0, 'rgba(255,80,160,0)'); g.addColorStop(1, 'rgba(255,20,120,0.28)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  const cx = (gesture === 'love' && gestureInfo.center) ? X(gestureInfo.center.x) : W/2;
+  const cy = (gesture === 'love' && gestureInfo.center) ? Y(gestureInfo.center.y) : H*0.45;
+  for (let i = 0; i < 3; i++){
+    hearts.push({x: cx+(Math.random()-0.5)*90, y: cy+(Math.random()-0.5)*30, vy: -(0.6+Math.random()*1.4), s: 16+Math.random()*26, rot: (Math.random()-0.5)*0.6, a: 1, sw: Math.random()*Math.PI*2});
+  }
+  for (let i = hearts.length-1; i >= 0; i--){
+    const h = hearts[i]; h.y += h.vy; h.sw += 0.05; h.x += Math.sin(h.sw)*0.8; h.a -= 0.004;
+    if (h.a <= 0 || h.y < -40){ hearts.splice(i, 1); continue; }
+    ctx.save(); ctx.globalAlpha = Math.max(0, h.a); ctx.translate(h.x, h.y); ctx.rotate(h.rot);
+    ctx.font = h.s + 'px serif'; ctx.fillStyle = '#ff5e9e'; ctx.textAlign = 'center'; ctx.fillText('♥', 0, 0); ctx.restore();
+  }
+  if (hearts.length > 220) hearts.splice(0, hearts.length-220);
+  if (Math.random() < 0.5) sparkles.push({x: Math.random()*W, y: Math.random()*H, life: 1});
+  for (let i = sparkles.length-1; i >= 0; i--){
+    const s = sparkles[i]; s.life -= 0.05;
+    if (s.life <= 0){ sparkles.splice(i, 1); continue; }
+    ctx.globalAlpha = s.life; ctx.strokeStyle = '#fff'; ctx.beginPath();
+    ctx.moveTo(s.x-6, s.y); ctx.lineTo(s.x+6, s.y); ctx.moveTo(s.x, s.y-6); ctx.lineTo(s.x, s.y+6); ctx.stroke(); ctx.globalAlpha = 1;
+  }
+  const pr = 40 + 10*Math.sin(now/300);
+  ctx.strokeStyle = 'rgba(255,94,158,0.8)'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(cx, cy, pr, 0, Math.PI*2); ctx.stroke();
+}
+function drawDisco(now){
+  ctx.fillStyle = 'rgba(8,0,28,0.38)'; ctx.fillRect(0, 0, W, H);
+  const bx = W/2, by = 92, br = 58;
+  ctx.save(); ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI*2); ctx.clip();
+  ctx.fillStyle = '#cfd6ff'; ctx.fillRect(bx-br, by-br, br*2, br*2);
+  ctx.fillStyle = '#5b6cff';
+  const off = Math.floor(now/90) % 16;
+  for (let yy = -br; yy < br; yy += 16){
+    for (let xx = -br; xx < br; xx += 16){
+      if ((((xx+yy+off) % 32)+32) % 32 < 16) ctx.fillRect(bx+xx, by+yy, 15, 15);
+    }
+  }
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI*2); ctx.stroke();
+  const lg = ctx.createLinearGradient(bx, by+br, bx, H);
+  lg.addColorStop(0, 'rgba(160,180,255,0.20)'); lg.addColorStop(1, 'rgba(160,180,255,0)');
+  ctx.fillStyle = lg; ctx.beginPath();
+  ctx.moveTo(bx-br*0.7, by+br); ctx.lineTo(bx+br*0.7, by+br); ctx.lineTo(bx+260, H); ctx.lineTo(bx-260, H); ctx.closePath(); ctx.fill();
+  orbAngle += 0.03;
+  const ox = W/2 + Math.cos(orbAngle)*W*0.32, oy = H*0.30 + Math.sin(orbAngle*1.7)*70;
+  const tips = discoTips.length ? discoTips : [{x:0.35, y:0.7}, {x:0.65, y:0.7}];
+  const cols = ['#ff2d95', '#00e5ff'];
+  tips.forEach((t, i) => {
+    const tx = X(t.x), ty = Y(t.y);
+    const grad = ctx.createLinearGradient(tx, ty, ox, oy);
+    grad.addColorStop(0, cols[i % 2]); grad.addColorStop(1, 'rgba(255,255,255,0.9)');
+    ctx.strokeStyle = grad; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(ox, oy); ctx.stroke();
+  });
+  const og = ctx.createRadialGradient(ox, oy, 2, ox, oy, 34);
+  og.addColorStop(0, 'rgba(255,255,255,0.95)'); og.addColorStop(0.4, 'rgba(255,45,149,0.7)'); og.addColorStop(1, 'rgba(255,45,149,0)');
+  ctx.fillStyle = og; ctx.beginPath(); ctx.arc(ox, oy, 34, 0, Math.PI*2); ctx.fill();
+  const n = 24, bw = W/n;
+  for (let i = 0; i < n; i++){
+    const hgt = 12 + Math.abs(Math.sin(now/260 + i*0.9))*90;
+    const hue = (now/20 + i*14) % 360;
+    ctx.fillStyle = 'hsl(' + hue + ',100%,55%)';
+    ctx.fillRect(i*bw+3, H-hgt, bw-6, hgt);
+  }
+  const hue2 = (now/25) % 360;
+  ctx.strokeStyle = 'hsla(' + hue2 + ',100%,60%,' + (0.5+0.5*Math.sin(now/150)) + ')';
+  ctx.lineWidth = 10; ctx.strokeRect(5, 5, W-10, H-10);
+}
+
+function loop(now){
+  requestAnimationFrame(loop);
+  const dt = now - lastFrameT; lastFrameT = now;
+  if (dt > 0) fpsEMA = fpsEMA*0.9 + (1000/dt)*0.1;
+  if (cameraOn && landmarker && video.readyState >= 2){
+    if (video.currentTime !== lastVideoTime){
+      lastVideoTime = video.currentTime;
+      try { results = landmarker.detectForVideo(video, now); } catch (e){ results = null; }
+      updateGesture(results);
+    }
+  }
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  if (cameraOn && video.readyState >= 2){
+    ctx.save();
+    if (mirror){ ctx.translate(W, 0); ctx.scale(-1, 1); }
+    ctx.drawImage(video, 0, 0, W, H);
+    ctx.restore();
+  } else {
+    ctx.fillStyle = '#8b93b8'; ctx.font = '28px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('Kamera belum aktif - klik "Mulai Kamera"', W/2, H/2);
+  }
+  const f = activeFilter();
+  if (f === 'rain'){ updateRain(); drawRain(now); }
+  else if (f === 'love'){ drawLove(now); }
+  else if (f === 'disco'){ drawDisco(now); }
+  drawHands();
+  ctx.textAlign = 'left'; ctx.font = 'bold 26px sans-serif';
+  ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(14, 14, 470, 44);
+  ctx.fillStyle = '#fff'; ctx.fillText('Filter: ' + FILTER_NAMES[f] + '   |   Gestur: ' + gesture, 24, 44);
+  gestureLabel.textContent = gesture;
+  filterLabel.textContent = FILTER_NAMES[f];
+  fpsLabel.textContent = String(Math.round(fpsEMA));
+  handsLabel.textContent = (results && results.landmarks) ? String(results.landmarks.length) : '0';
+}
+</script>
+</body>
+</html>
