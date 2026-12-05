@@ -37,6 +37,8 @@ Untuk memilih indeks kamera tertentu (misal kamera ke-2):
 
 Melepas pose atau menurunkan tangan akan mematikan filter dan membersihkan seluruh partikel secara otomatis.
 
+**Musik DJ:** saat filter *Cyberpunk Laser Club* aktif, musik EDM 128 BPM otomatis berputar (loop) dan berhenti saat filter mati. Musik dibuat otomatis oleh kode. Untuk memakai lagu sendiri, taruh file **WAV** di `music/dj.wav` (hanya format `.wav`).
+
 ---
 
 ## Kontrol Keyboard
@@ -45,6 +47,7 @@ Melepas pose atau menurunkan tangan akan mematikan filter dan membersihkan selur
 | :---: | :--- |
 | `1` / `2` / `3` | *(Opsional, untuk tes manual)* paksa nyalakan Thunderstorm / Flying Love / Laser Club |
 | `0` | Kembali ke mode gestur (default saat aplikasi dibuka: filter mati sampai gestur terdeteksi) |
+| `N` | Mute / unmute musik DJ |
 | `M` | Membalik mode Mirror (ON/OFF) |
 | `F` | Masuk / keluar Fullscreen |
 | `C` | Berpindah ke kamera berikutnya yang tersedia |
