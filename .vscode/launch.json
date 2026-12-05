@@ -1,0 +1,14 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Jalankan Hand Tracking Filter",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}\\hand_filter.py",
+            "python": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+            "console": "integratedTerminal",
+            "cwd": "${workspaceFolder}"
+        }
+    ]
+}
