@@ -37,7 +37,7 @@ Untuk memilih indeks kamera tertentu (misal kamera ke-2):
 
 Melepas pose atau menurunkan tangan akan mematikan filter dan membersihkan seluruh partikel secara otomatis.
 
-**Musik DJ:** saat filter *Cyberpunk Laser Club* aktif, musik EDM 128 BPM otomatis berputar (loop) dan berhenti saat filter mati. Musik dibuat otomatis oleh kode. Untuk memakai lagu sendiri, taruh file **WAV** di `music/dj.wav` (hanya format `.wav`).
+**Musik DJ:** saat filter *Cyberpunk Laser Club* aktif, musik EDM 128 BPM otomatis berputar (loop) dan berhenti saat filter mati. Musik dibuat otomatis oleh kode. Untuk memakai lagu sendiri, taruh file di folder `music/` dengan nama `dj.mp3` (atau `dj.wav`, `dj.m4a`). File musik tidak ikut ter-commit ke GitHub (di-ignore).
 
 ---
 
