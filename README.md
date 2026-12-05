@@ -37,7 +37,15 @@ Untuk memilih indeks kamera tertentu (misal kamera ke-2):
 
 Melepas pose atau menurunkan tangan akan mematikan filter dan membersihkan seluruh partikel secara otomatis.
 
-**Musik DJ:** saat filter *Cyberpunk Laser Club* aktif, musik EDM 128 BPM otomatis berputar (loop) dan berhenti saat filter mati. Musik dibuat otomatis oleh kode. Untuk memakai lagu sendiri, taruh file di folder `music/` dengan nama `dj.mp3` (atau `dj.wav`, `dj.m4a`). File musik tidak ikut ter-commit ke GitHub (di-ignore).
+**Musik per-filter:** setiap filter punya lagu yang pas dengan suasananya, otomatis berputar (loop) saat filter aktif, berganti saat filter berubah, dan berhenti saat pose dilepas:
+
+| Filter | Musik |
+| :--- | :--- |
+| Extreme Thunderstorm | Badai gelap: pad minor, timpani berat, gemuruh petir, desis hujan (76 BPM) |
+| Flying Love Stream | Romantis: music box, pad hangat, detak jantung lembut (92 BPM) |
+| Cyberpunk Laser Club | EDM klub: kick, clap, bass, arp synth (128 BPM) |
+
+Musik dibuat otomatis oleh kode (`dj_music.py`). Untuk memakai lagu sendiri, taruh file di folder `music/` dengan nama `rain`, `love`, `disco` (atau `dj`) berekstensi `.mp3`/`.wav`/`.m4a`. File musik tidak ikut ter-commit ke GitHub (di-ignore). Tombol `N` untuk mute.
 
 ---
 

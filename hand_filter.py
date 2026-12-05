@@ -37,6 +37,8 @@ import numpy as np
 from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision as mp_vision
 
+from dj_music import DJMusic
+
 # =============================================================================
 # 1. KONSTANTA, KONFIGURASI & PALET WARNA
 # =============================================================================
@@ -1261,150 +1263,6 @@ def draw_debug_overlay(
         )
 
 
-class DJMusic:
-    """
-    Musik DJ (EDM 128 BPM) untuk filter CYBERPUNK LASER CLUB.
-    - Jika ada file 'music/dj.wav', file itu yang dimainkan (loop).
-    - Jika tidak ada, loop EDM (kick, clap, hi-hat, bass, arp) dibuat otomatis oleh NumPy.
-    Pemutaran memakai winsound (asinkron), jadi tidak mengganggu FPS.
-    """
-
-    SAMPLE_RATE = 22050
-    BPM = 128
-
-    def __init__(self) -> None:
-        self.enabled: bool = os.name == "nt"
-        self.playing: bool = False
-        self._path: Optional[str] = None
-        self._opened: bool = False
-        self._ready = threading.Event()
-        if self.enabled:
-            threading.Thread(target=self._prepare, name="DJMusicBuilder", daemon=True).start()
-
-    @staticmethod
-    def _mci(command: str) -> int:
-        """Kirim perintah ke Windows MCI (mendukung mp3, wav, m4a)."""
-        return ctypes.windll.winmm.mciSendStringW(command, None, 0, None)
-
-    def _prepare(self) -> None:
-        music_dir = os.path.join(BASE_DIR, "music")
-        try:
-            for name in ("dj.mp3", "dj.wav", "dj.m4a", "dj.wma"):
-                candidate = os.path.join(music_dir, name)
-                if os.path.isfile(candidate):
-                    self._path = candidate
-                    break
-            if self._path is None:
-                wav_bytes = self._build_edm_loop()
-                self._path = os.path.join(tempfile.gettempdir(), "hand_filter_dj_loop.wav")
-                with open(self._path, "wb") as f:
-                    f.write(wav_bytes)
-        except Exception as exc:  # musik bersifat opsional
-            print(f"[WARN] Musik DJ tidak dapat disiapkan: {exc}")
-            self.enabled = False
-        finally:
-            self._ready.set()
-
-    @classmethod
-    def _build_edm_loop(cls) -> bytes:
-        sr = cls.SAMPLE_RATE
-        beat = 60.0 / cls.BPM
-        beats = 16  # 4 bar
-        n = int(sr * beat * beats)
-        mix = np.zeros(n, dtype=np.float32)
-        rng = np.random.default_rng(7)
-
-        def add(start_s: float, snd: np.ndarray, gain: float) -> None:
-            i = int(start_s * sr) % n
-            end = i + len(snd)
-            if end <= n:
-                mix[i:end] += snd * gain
-            else:  # sambung ke awal agar loop mulus
-                cut = n - i
-                mix[i:] += snd[:cut] * gain
-                mix[: end - n] += snd[cut:] * gain
-
-        def env(length: float, decay: float) -> Tuple[np.ndarray, np.ndarray]:
-            t = np.arange(int(sr * length), dtype=np.float32) / sr
-            return t, np.exp(-t * decay).astype(np.float32)
-
-        # Kick: sine turun frekuensi
-        t, e = env(0.30, 11.0)
-        kick = np.sin(2 * np.pi * (48.0 * t + 110.0 * (1 - np.exp(-t * 28.0)) / 28.0 * 1.0)) * e
-        kick += 0.35 * np.sin(2 * np.pi * 52.0 * t) * e
-        # Clap: noise pendek
-        t, e = env(0.16, 24.0)
-        clap = rng.standard_normal(len(t)).astype(np.float32) * e
-        clap = np.diff(clap, prepend=0.0)  # highpass kasar
-        # Hi-hat: noise sangat pendek
-        t, e = env(0.06, 70.0)
-        hat = np.diff(rng.standard_normal(len(t)).astype(np.float32), prepend=0.0) * e
-        # Bass: Am - F - C - G (1 bar tiap akor), nada 8th off-beat
-        roots = [55.0, 43.65, 65.41, 49.0]
-        for bar in range(4):
-            f0 = roots[bar]
-            for step in range(8):
-                if step % 2 == 1:
-                    st = (bar * 4 + step * 0.5) * beat
-                    t, e = env(beat * 0.45, 7.0)
-                    saw = 2.0 * ((f0 * t) % 1.0) - 1.0
-                    add(st, (0.6 * saw + 0.4 * np.sin(2 * np.pi * f0 * t)) * e, 0.30)
-        # Arp synth 16th
-        scale = [220.0, 261.63, 329.63, 392.0, 440.0, 523.25, 659.25]
-        pattern = [0, 2, 4, 2, 5, 4, 2, 3, 0, 2, 4, 6, 5, 4, 2, 1]
-        for i in range(beats * 4):
-            st = i * beat / 4.0
-            f = scale[pattern[i % 16]]
-            t, e = env(beat * 0.22, 14.0)
-            sq = np.sign(np.sin(2 * np.pi * f * t)).astype(np.float32)
-            add(st, sq * e, 0.045)
-
-        for b in range(beats):
-            add(b * beat, kick, 0.95)  # four-on-the-floor
-            add(b * beat + beat * 0.5, hat, 0.22)  # open hat off-beat
-            if b % 2 == 1:
-                add(b * beat, clap, 0.28)
-
-        peak = float(np.max(np.abs(mix))) or 1.0
-        pcm = (np.clip(mix / peak * 0.92, -1.0, 1.0) * 32767).astype(np.int16)
-
-        buf = io.BytesIO()
-        with wave.open(buf, "wb") as wf:
-            wf.setnchannels(1)
-            wf.setsampwidth(2)
-            wf.setframerate(sr)
-            wf.writeframes(pcm.tobytes())
-        return buf.getvalue()
-
-    def play(self) -> None:
-        if not self.enabled or self.playing or not self._ready.is_set() or self._path is None:
-            return
-        try:
-            if not self._opened:
-                self._mci("close dj")
-                if self._mci(f'open "{self._path}" alias dj') != 0:
-                    raise RuntimeError("MCI gagal membuka file musik")
-                self._opened = True
-            self._mci("seek dj to start")
-            self._mci("play dj repeat")
-            self.playing = True
-        except Exception as exc:
-            print(f"[WARN] Musik DJ gagal diputar: {exc}")
-            self.enabled = False
-
-    def stop(self) -> None:
-        if self.enabled and self.playing:
-            self._mci("stop dj")
-        self.playing = False
-
-    def close(self) -> None:
-        if self._opened:
-            self._mci("stop dj")
-            self._mci("close dj")
-            self._opened = False
-        self.playing = False
-
-
 def save_screenshot(frame: np.ndarray) -> str:
     """Menyimpan tangkapan layar PNG ke folder output/ (FR-13)."""
     os.makedirs(OUTPUT_DIR, exist_ok=True)
@@ -1488,9 +1346,9 @@ def main() -> int:
                     cx, cy = current_landmarks[0][9][0], current_landmarks[0][9][1]
                 love_center = (cx, cy)
 
-            # Musik DJ hanya menyala saat filter CYBERPUNK LASER CLUB aktif
-            if active_filter == "DISCO" and not music_muted:
-                dj_music.play()
+            # Lagu mengikuti filter aktif: RAIN=badai, LOVE=romantis, DISCO=EDM klub
+            if active_filter in DJMusic.MODES and not music_muted:
+                dj_music.play(active_filter)
             else:
                 dj_music.stop()
 
@@ -1548,7 +1406,7 @@ def main() -> int:
                 toast_until = now + 2.0
             elif key in (ord("n"), ord("N")):
                 music_muted = not music_muted
-                toast_msg = f"Musik DJ: {'MUTE' if music_muted else 'ON'}"
+                toast_msg = f"Musik: {'MUTE' if music_muted else 'ON'}"
                 toast_until = now + 1.5
             elif key in (ord("m"), ord("M")):
                 tracker.mirror = not tracker.mirror
